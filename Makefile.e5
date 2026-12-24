@@ -1,0 +1,83 @@
+# Standalone SDL 1.2 build of RACE for the Nokia E5 (ARM1176, rapuyama-linux).
+# Run from the RACE tree root (the dir with Makefile.common). The frontend (race_sdl.c) may sit in ./sdl12/ or in
+# the root. Objects go to build/<variant>/, the executable is ./race.
+#
+#   make -f Makefile.e5 [CROSS=arm-linux-gnueabi-] [SDLCONFIG=/path/to/sdl-config]
+#   make -f Makefile.e5 STANDALONE=1   # no libretro: standalone/race_direct.c replaces libretro/libretro.c,
+#                                      # libretro/log.c and everything from libretro-common (shim headers in
+#                                      # standalone/). Same race_sdl.c, built with -DRACE_STANDALONE.
+#   make -f Makefile.e5 PROFILE=1      # adds the cpu/gfx/snd timing split to `race -p`
+#   make -f Makefile.e5 CHECK=1        # -O0 build: abort + log on any out-of-range fast RAM write
+#   make -f Makefile.e5 DRZ80=1        # ARM-asm Z80 core instead of CZ80
+#   make -f Makefile.e5 OPT=-O3        # another optimisation level
+#   make -f Makefile.e5 clean          # remove build/ and ./race
+#
+# Every combination of the options above has its own directory below build/, so switching between them
+# never needs `make clean` and never mixes objects.
+CROSS     ?= arm-linux-gnueabi-
+SDLCONFIG ?= sdl-config
+OPT       ?= -O2
+CC        := $(CROSS)gcc
+CORE_DIR  := $(CURDIR)
+TARGET    := race
+
+BUILD_ROOT := build
+VARIANT    := $(if $(filter 1,$(STANDALONE)),standalone,libretro)$(if $(filter 1,$(DRZ80)),-drz80)$(if $(filter 1,$(PROFILE)),-prof)$(if $(filter 1,$(CHECK)),-check)$(subst $(empty) ,,$(OPT))
+BUILD      := $(BUILD_ROOT)/$(VARIANT)
+
+FRONTEND := $(firstword $(wildcard $(CORE_DIR)/sdl12/race_sdl.c $(CORE_DIR)/race_sdl.c))
+ifeq ($(FRONTEND),)
+$(error race_sdl.c not found: put it in ./sdl12/ or next to this Makefile)
+endif
+
+FLAGS := $(OPT) -DNDEBUG -fomit-frame-pointer -fno-strict-aliasing \
+         -march=armv6zk -mtune=arm1176jzf-s -mfpu=vfp -mfloat-abi=softfp \
+         -DGIT_VERSION=\"-e5\"
+ifeq ($(PROFILE),1)
+FLAGS += -DRACE_PROFILE
+endif
+ifeq ($(CHECK),1)
+FLAGS += -O0 -g -DRACE_CHECK_WRITES
+endif
+
+include $(CORE_DIR)/Makefile.common
+
+ifeq ($(STANDALONE),1)
+FLAGS    += -DRACE_STANDALONE
+SOURCES_C := $(filter-out $(CORE_DIR)/libretro/libretro.c $(CORE_DIR)/libretro/log.c $(LIBRETRO_COMM_DIR)/%,$(SOURCES_C))
+SOURCES_C += $(CORE_DIR)/standalone/race_direct.c
+# the shim headers must win over the real libretro ones; libretro-common is not needed at all
+INCFLAGS  := -I$(CORE_DIR)/standalone -I$(CORE_DIR)/ -I$(CORE_DIR)/deps/blip
+endif
+
+SOURCES_C += $(FRONTEND)
+
+# source path -> $(BUILD)/<path relative to the tree>.o
+C_OBJECTS   := $(patsubst $(CORE_DIR)/%.c,$(BUILD)/%.o,$(SOURCES_C))
+ASM_OBJECTS := $(patsubst $(CORE_DIR)/%.s,$(BUILD)/%.o,$(SOURCES_ASM))
+OBJECTS     := $(C_OBJECTS) $(ASM_OBJECTS)
+DEPFILES    := $(C_OBJECTS:.o=.d)
+
+CFLAGS += $(FLAGS) -I. $(INCFLAGS) $(shell $(SDLCONFIG) --cflags) -std=gnu99
+LDFLAGS = -static
+LDLIBS  = $(shell $(SDLCONFIG) --static-libs) -lm
+
+all: $(TARGET)
+
+$(TARGET): $(OBJECTS)
+	$(CC) -o $@ $(OBJECTS) $(LDFLAGS) $(LDLIBS)
+
+$(BUILD)/%.o: $(CORE_DIR)/%.c
+	@mkdir -p $(@D)
+	$(CC) -c -o $@ $< $(CFLAGS) -MMD -MP
+
+$(BUILD)/%.o: $(CORE_DIR)/%.s
+	@mkdir -p $(@D)
+	$(CC) -c -o $@ $<
+
+clean:
+	rm -rf $(BUILD_ROOT) $(TARGET)
+
+-include $(DEPFILES)
+
+.PHONY: all clean

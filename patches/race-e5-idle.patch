@@ -1,0 +1,91 @@
+diff -urN a/tlcs900h.c b/tlcs900h.c
+--- a/tlcs900h.c	2026-12-17 22:13:52.696548963 +0000
++++ b/tlcs900h.c	2026-12-17 22:13:52.732669969 +0000
+@@ -35,6 +35,17 @@
+ #include "tlcs900h.h"
+ #include "race-memory.h"
+ #include "race_prof.h"
++
++/* Idle-loop skipping.  A two-instruction loop "cp (mem),imm8 ; jr cc,<back to the cp>"
++ * cannot change CPU or memory state by itself: cp only sets flags, jr only moves PC.
++ * Everything that can end it (timers, interrupts, Z80, scanline counter, input) is
++ * updated by tlcs_execute once per scanline slice, outside the step loop.  So once
++ * such a loop is seen to repeat, the rest of the slice is skipped in one go.
++ * Set race_idle_skip = 0 to disable. */
++int race_idle_skip = 1;
++static int idle_cp_flag;          /* set by cpMI00 */
++static unsigned int idle_cp_pc;   /* start PC of the most recent cp (mem),imm8 */
++static int idle_hit;
+ #include "ngpBios.h"
+ #include "types.h"
+ 
+@@ -1991,6 +2002,7 @@
+ int cpMI00(void)
+ {
+     MySubB(memB,readbyte());
++    idle_cp_flag = 1;
+     return 6;
+ }
+ int cpwMI10(void)
+@@ -7598,9 +7610,13 @@
+ static int tlcs_step(void)
+ {
+     int clocks = DMAstate;
++    int prev_cp = idle_cp_flag;
++    unsigned int prev_cp_pc = idle_cp_pc;
++    unsigned int start_pc;
+ 
+     DMAstate = 0;
+     memoryCycles = 0;
++    idle_cp_flag = 0;
+ 
+     // check and handle a pending interrupt
+     if (interruptPendingLevel > (unsigned char)((gen_regsSR & 0x7000)>>12))
+@@ -7637,10 +7653,16 @@
+     }
+ 
+ 
++    start_pc = gen_regsPC;
+     opcode = readbyte();
+ 
+     clocks+= instr_table[opcode]();
+ 
++    if (idle_cp_flag)
++        idle_cp_pc = start_pc;
++    else if (prev_cp && (opcode & 0xF0) == 0x60 && gen_regsPC == prev_cp_pc)
++        idle_hit = race_idle_skip;   /* taken JR straight back onto the cp */
++
+     clocks+= memoryCycles;
+ 
+     // Timer processing
+@@ -7664,17 +7686,20 @@
+ 
+     while(cycles > 0)
+     {
+-        /* AKTODO */
+-        /* TODO/FIXME - perhaps this is too fast as a default? */
+-        if (1)
+-        {
+-            //call a bunch of steps
+-            for (elapsed = tlcs_step();elapsed<(515>>(tlcsClockMulti-1)); elapsed += tlcs_step());
+-        }
+-        else
++        /* call a bunch of steps: about one scanline's worth of CPU time */
+         {
+-            //call enough steps that would fit in the smallest timer increment
+-            for (elapsed = tlcs_step();elapsed<56; elapsed += tlcs_step());
++            int thr = 515>>(tlcsClockMulti-1);
++            elapsed = tlcs_step();
++            while (elapsed < thr)
++            {
++                if (idle_hit)       /* polling loop: nothing can change until the slice ends */
++                {
++                    elapsed = thr;
++                    break;
++                }
++                elapsed += tlcs_step();
++            }
++            idle_hit = 0;
+         }
+         tlcsTimers(elapsed);
+         elapsed*=tlcsClockMulti;

@@ -1,0 +1,130 @@
+--- a/neopopsound.c	2026-12-20 01:00:56.645600772 +0000
++++ b/neopopsound.c	2026-12-20 01:01:16.195466313 +0000
+@@ -40,6 +40,13 @@
+ SoundChip noiseChip;
+ 
+ /* ==== DAC */
++#ifdef RACE_STANDALONE
++#include <stdio.h>
++#define SDBG(s) do { fprintf(stderr, "snd: %s\n", s); fflush(stderr); } while (0)
++#else
++#define SDBG(s) do { } while (0)
++#endif
++
+ #define DAC_BUFFERSIZE		(256 * 1024) /* at (256 * 1024) the PC version will crash on MS2 intro */
+ 
+ int dacLBufferRead, dacLBufferWrite, dacLBufferCount;
+@@ -375,8 +382,10 @@
+ 	/* at the given sample rate. No. of events = sample rate / (clock/16). */
+ 	/* STEP is a multiplier used to turn the fraction into a fixed point */
+ 	/* number. */
++	SDBG("sound_init: enter (UpdateStep)");
+ 	UpdateStep = (uint32_t)(((double)STEP * SampleRate * 16) / SOUNDCHIPCLOCK);
+ 
++	SDBG("UpdateStep done");
+ 	/* DC-blocker pole for a ~10 Hz corner at the chosen rate: R = exp(-2*pi*fc/fs).
+ 	 * Precomputed for the supported rates so this stays free of a libm dependency
+ 	 * (the band-limited path was deliberately kept libm-free). Falls back to the
+@@ -388,12 +397,15 @@
+ 	else
+ 		dcblock_r = 0.99858; /* 44100: exact original constant (no audio change) */
+ 
++	SDBG("dcblock done");
+ 	/* Initialise Left Chip */
+ 	memset(&toneChip, 0, sizeof(SoundChip));
+ 
++	SDBG("left chip memset");
+ 	/* Initialise Right Chip */
+ 	memset(&noiseChip, 0, sizeof(SoundChip));
+ 
++	SDBG("right chip memset");
+ 	/* Default register settings */
+ 	for (i = 0;i < 8;i+=2)
+ 	{
+@@ -411,6 +423,7 @@
+ 		noiseChip.Period[i] = noiseChip.Count[i] = UpdateStep;
+ 	}
+ 
++	SDBG("chip regs done");
+ 	/* Build the volume table */
+ 	out = MAX_OUTPUT / 3;
+ 
+@@ -422,20 +435,24 @@
+ 	}
+ 	VolTable[15] = 0;
+ 
++	SDBG("voltable done");
+ 	/* Clear the DAC buffer */
+ 	for (i = 0; i < DAC_BUFFERSIZE; i++)
+ 		dacBufferL[i] = 0;
+ 
++	SDBG("dac buffer cleared");
+ 	dacLBufferCount = 0;
+ 	dacLBufferRead  = 0;
+ 	dacLBufferWrite = 0;
+ 
++	SDBG("dac vars done");
+ 	/* Initialise the band-limited (accurate) path as well; it is only used
+ 	 * when neopop_audio_accurate is set, but keeping it in sync here means a
+ 	 * mid-game quality switch starts from a clean state. */
+ #ifndef RACE_STANDALONE
+ 	neopop_blip_init(SampleRate);	/* the standalone frontend never selects the accurate path: don't allocate for it */
+ #endif
++	SDBG("blip init returned");
+ }
+ 
+ /* ============================================================================= */
+@@ -443,7 +460,9 @@
+ void system_sound_chipreset(int sample_rate)
+ {
+    /* Initialises sound chips, matching frequencies */
++   SDBG("chipreset: before sound_init");
+    sound_init(sample_rate);
++   SDBG("chipreset: after sound_init");
+ }
+ 
+ /* Accessors for the band-limited (Blip) audio path, so it reads exactly the
+--- a/neopop_blip.c	2026-12-20 01:00:56.645459596 +0000
++++ b/neopop_blip.c	2026-12-20 01:01:09.259714391 +0000
+@@ -18,6 +18,8 @@
+  * option; the default 'fast' path stays in neopopsound.c.
+  */
+ 
++#include <stdio.h>
++#define BDBG(s) do { fprintf(stderr, "blip: %s\n", s); fflush(stderr); } while (0)
+ #include "types.h"
+ #include <string.h>
+ #include <Blip_Buffer.h>
+@@ -69,6 +71,7 @@
+ void neopop_blip_init(int sample_rate)
+ {
+    int i;
++   BDBG("neopop_blip_init enter");
+    blip_rate = sample_rate;
+ 
+    /* Init only once (this runs on every ROM load/reset and used to leak the buffer each time), and bail out if
+@@ -78,12 +81,16 @@
+       Blip_Buffer_init(&bbuf);
+    if (Blip_Buffer_set_sample_rate(&bbuf, sample_rate, 1000 / 10))
+       return;
++   BDBG("buffer ready");
+    Blip_Buffer_set_clock_rate(&bbuf, NGPC_CPU_CLOCK);
++   BDBG("clock rate set");
+    Blip_Buffer_bass_freq(&bbuf, 20);
+ 
++   BDBG("bass freq set");
+    Blip_Synth_set_volume(&synth_tone, 1.0, BLIP_TONE_RANGE);
+    Blip_Synth_set_volume(&synth_dac,  0.40, 0xFF);
+ 
++   BDBG("synth volumes set");
+    memset(tones, 0, sizeof(tones));
+    memset(&noise, 0, sizeof(noise));
+    for (i = 0; i < 3; i++)
+@@ -94,6 +101,7 @@
+    dac_last     = 0;
+    blip_ts      = 0;
+    blip_ready   = 1;
++   BDBG("neopop_blip_init done");
+ }
+ 
+ void neopop_blip_reset(void)

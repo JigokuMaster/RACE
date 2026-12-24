@@ -1,0 +1,73 @@
+--- a/neopopsound.c	2026-12-19 20:33:44.862881068 +0000
++++ b/neopopsound.c	2026-12-19 20:33:55.545219220 +0000
+@@ -179,14 +179,14 @@
+  * reintroduce a DC offset. */
+ static int dcblock_xprev = 0;
+ static int dcblock_yprev = 0;      /* y[n-1], scaled by 256 to keep sub-LSB precision */
+-static double dcblock_r = 0.99858; /* 44100 default; recomputed in sound_init */
++static int dcblock_r_q16 = 65443;  /* R in Q16 (0.99858); recomputed in sound_init. Integer: no FPU needed */
+ 
+ void sound_update(uint16_t* chip_buffer, int length_bytes)
+ {
+    /* Fixed-point version of the DC blocker (the double version cost a VFP/softfp
+     * multiply-add chain per sample).  R is Q16, y is kept <<8, so the truncation
+     * bias that the old double accumulator avoided stays well below 1 LSB. */
+-   int r_q16 = (int)(dcblock_r * 65536.0 + 0.5);
++   int r_q16 = dcblock_r_q16;
+    int xprev = dcblock_xprev;
+    int yprev = dcblock_yprev;
+ 
+@@ -367,7 +367,6 @@
+ void sound_init(int SampleRate)
+ {
+ 	int i;
+-	double out;
+ 
+ 	/* the base clock for the tone generators is the chip clock divided by 16; */
+ 	/* for the noise generator, it is clock / 256. */
+@@ -375,18 +374,21 @@
+ 	/* at the given sample rate. No. of events = sample rate / (clock/16). */
+ 	/* STEP is a multiplier used to turn the fraction into a fixed point */
+ 	/* number. */
+-	UpdateStep = (uint32_t)(((double)STEP * SampleRate * 16) / SOUNDCHIPCLOCK);
++	/* Integer only: STEP*16/SOUNDCHIPCLOCK = 2^20/3072000 = 128/375 exactly, so this equals the old
++	 * (uint32_t)((double)STEP * SampleRate * 16 / SOUNDCHIPCLOCK). No FPU / soft-float library is needed
++	 * (ARM9 S60v3 phones have no VFP, and sound_init was the only floating point in the core). */
++	UpdateStep = (uint32_t)(((uint32_t)SampleRate * 128u) / 375u);
+ 
+ 	/* DC-blocker pole for a ~10 Hz corner at the chosen rate: R = exp(-2*pi*fc/fs).
+ 	 * Precomputed for the supported rates so this stays free of a libm dependency
+ 	 * (the band-limited path was deliberately kept libm-free). Falls back to the
+ 	 * 44100 value for any unexpected rate. */
+ 	if (SampleRate == 48000)
+-		dcblock_r = 0.9986918594;
++		dcblock_r_q16 = 65450;
+ 	else if (SampleRate == 32000)
+-		dcblock_r = 0.9980384310;
++		dcblock_r_q16 = 65407;
+ 	else
+-		dcblock_r = 0.99858; /* 44100: exact original constant (no audio change) */
++		dcblock_r_q16 = 65443; /* 44100: exact original constant (no audio change) */
+ 
+ 	/* Initialise Left Chip */
+ 	memset(&toneChip, 0, sizeof(SoundChip));
+@@ -411,14 +413,12 @@
+ 		noiseChip.Period[i] = noiseChip.Count[i] = UpdateStep;
+ 	}
+ 
+-	/* Build the volume table */
+-	out = MAX_OUTPUT / 3;
+-
+-	/* build volume table (2dB per step) */
+-	for (i = 0;i < 15;i++)
++	/* 2 dB per step, starting at MAX_OUTPUT/3: precomputed (was a double loop dividing by 10^(2/20)) */
+ 	{
+-		VolTable[i] = (uint32_t)out;
+-		out /= 1.258925412;	/* = 10 ^ (2/20) = 2dB */
++		static const uint32_t vt[15] = { 10922, 8675, 6891, 5473, 4348, 3453, 2743, 2179,
++		                                  1731, 1374, 1092, 867, 689, 547, 434 };
++		for (i = 0; i < 15; i++)
++			VolTable[i] = vt[i];
+ 	}
+ 	VolTable[15] = 0;
+ 

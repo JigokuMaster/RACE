@@ -1,0 +1,125 @@
+--- a/tlcs900h.c	2026-12-17 00:51:39.089556228 +0000
++++ b/tlcs900h.c	2026-12-17 00:51:39.135885483 +0000
+@@ -189,14 +189,30 @@
+     tlcsMemWriteB(addr, data);
+ }
+ 
++/* Fast writes assume addr is inside main RAM (0x4000-0x17FFF).  Build with
++ * -DRACE_CHECK_WRITES to catch any caller that breaks that assumption. */
++#ifdef RACE_CHECK_WRITES
++#include <stdio.h>
++#include <stdlib.h>
++#define RACE_CHK(a,n) do { unsigned int _a = (a)&0xFFFFFF; \
++   if (_a < 0x4000 || _a+(n) > 0x18000) { \
++      fprintf(stderr, "RACE: bad fast write addr=%06X len=%d pc=%06X\n", \
++            _a, (int)(n), (unsigned)gen_regsPC); \
++      abort(); } } while(0)
++#else
++#define RACE_CHK(a,n) do {} while(0)
++#endif
++
+ static INLINE void tlcsFastMemWriteB(unsigned int addr,unsigned char data)
+ {
++    RACE_CHK(addr,1);
+     //Flavor:  I think we're getting carried away with this addr&0xFFFFFF junk.  It's all over, now.  :(
+ 	mainram[((addr&0xFFFFFF)-0x00004000)] = data;
+ }
+ 
+ static INLINE void tlcsFastMemWriteW(unsigned int addr, unsigned short data)
+ {
++    RACE_CHK(addr,2);
+     //Flavor:  I think we're getting carried away with this addr&0xFFFFFF junk.  It's all over, now.  :(
+     unsigned char*ram = mainram+((addr&0xFFFFFF)-0x00004000);
+     if (((uintptr_t)ram)&0x1)
+@@ -210,6 +226,7 @@
+ 
+ static INLINE void tlcsFastMemWriteL(unsigned int addr, unsigned int data)
+ {
++    RACE_CHK(addr,4);
+     //Flavor:  I think we're getting carried away with this addr&0xFFFFFF junk.  It's all over, now.  :(
+     unsigned char*ram = mainram+((addr&0xFFFFFF)-0x00004000);
+     if (((uintptr_t)ram)&0x3)
+@@ -314,21 +331,18 @@
+    {
+       tlcsFastMemWriteL(addr, data);
+    }
+-   // tlcsFastMemWriteB() writes to
+-   // > If (addr + 3) is greater than mainram
+-   //   size ((64+32+128)*1024) then buffer
+-   //   will overflow and core will likely
+-   //   segfault
+-   // > This should in theory never happen,
+-   //   but it occurs randomly in some games.
+-   //   Until the root cause is identified,
+-   //   just place a guard here...
+-   else if (addr < 0x0003C000 - 3)
++   else
+    {
+-      tlcsMemWriteB(addr, (unsigned char)(data & 0xFF));
+-      tlcsFastMemWriteB(addr+1, (unsigned char)((data>>8) & 0xFF));
+-      tlcsFastMemWriteB(addr+2, (unsigned char)((data>>16) & 0xFF));
+-      tlcsFastMemWriteB(addr+3, (unsigned char)((data>>24) & 0xFF));
++      /* Not in main RAM (CPU I/O regs, flash, unmapped).  All four bytes must
++       * go through the range-checking tlcsMemWriteB.  tlcsFastMemWriteB indexes
++       * mainram[addr-0x4000] unconditionally, so for addr < 0x4000 (I/O regs)
++       * or addr >= 0x18000 it scribbles over whatever sits next to mainram.
++       * (The old "addr < 0x3C000-3" guard did not cover the addr < 0x4000
++       * case, which is the common one.) */
++      tlcsMemWriteB(addr,   (unsigned char)(data & 0xFF));
++      tlcsMemWriteB(addr+1, (unsigned char)((data>>8) & 0xFF));
++      tlcsMemWriteB(addr+2, (unsigned char)((data>>16) & 0xFF));
++      tlcsMemWriteB(addr+3, (unsigned char)((data>>24) & 0xFF));
+    }
+ }
+ 
+--- a/race-memory.c	2026-12-17 00:51:39.089630064 +0000
++++ b/race-memory.c	2026-12-17 00:51:39.136055656 +0000
+@@ -80,9 +80,11 @@
+ 
+ unsigned char z80ngpMemReadB(unsigned short addr) {
+     unsigned char temp;
+-	if (addr < 0x4000) {
++	if (addr < 0x1000) {
+ 		return mainram[0x3000 + addr];
+ 	}
++	if (addr < 0x4000)
++		return 0x00;		// 0x1000-0x3FFF: no Z80 RAM here on real hardware
+ 	switch(addr) {
+ 	case 0x4000:	// sound chip read
+ 		break;
+@@ -103,7 +105,7 @@
+ }
+ 
+ void z80ngpMemWriteB(unsigned short addr, unsigned char data) {
+-	if (addr < 0x4000) {
++	if (addr < 0x1000) {
+ 		mainram[0x3000 + addr] = data;	return;
+ 	}
+ 
+@@ -125,7 +127,7 @@
+ }
+ 
+ void z80ngpMemWriteW(unsigned short addr, unsigned short data) {
+-	if (addr < 0x4000) {
++	if (addr < 0x1000) {
+ 		mainram[0x3000 + addr] = data&0xFF;
+ 		mainram[0x3000 + addr+1] = data>>8;
+ 		return;
+@@ -163,7 +165,7 @@
+ #if defined(DRZ80) || defined(CZ80)
+ void DrZ80ngpMemWriteB(unsigned char data, unsigned short addr)
+ {
+-	if (addr < 0x4000) {
++	if (addr < 0x1000) {
+ 		mainram[0x3000 + addr] = data;	return;
+ 	}
+ 	switch (addr) {
+@@ -184,7 +186,7 @@
+ 
+ void DrZ80ngpMemWriteW(unsigned short data, unsigned short addr)
+ {
+-	if (addr < 0x4000) {
++	if (addr < 0x1000) {
+ 		mainram[0x3000 + addr] = data&0xFF;
+ 		mainram[0x3000 + addr+1] = data>>8;
+ 		return;

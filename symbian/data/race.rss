@@ -1,0 +1,50 @@
+//  RESOURCE IDENTIFIER
+NAME    race
+#include <eikon.rh>
+#include <avkon.rh>
+#include <avkon.rsg>
+#include <avkon.mbg>
+#include <eikon.hrh>
+#include <appinfo.rh>
+
+
+RESOURCE RSS_SIGNATURE {}
+
+RESOURCE TBUF { buf=""; }
+    
+   
+RESOURCE EIK_APP_INFO
+{
+    menubar=r_race_menubar;
+    cba=R_AVKON_SOFTKEYS_EMPTY;
+}
+
+ 
+RESOURCE MENU_BAR r_race_menubar
+{
+    titles=
+    {
+	MENU_TITLE
+	{ 
+	    menu_pane=R_AVKON_MENUPANE_EMPTY;
+	}
+    };
+}
+
+
+RESOURCE MENU_PANE r_race_menupane
+{
+}
+
+RESOURCE LOCALISABLE_APP_INFO r_race_localisable_app_info
+{
+    short_caption = "RACE!";
+    caption_and_icon = CAPTION_AND_ICON_INFO
+        {
+            caption = "RACE!";
+            number_of_icons = 1;
+            icon_file = "\\resource\\apps\\race_aif.mif";        
+        };
+}
+    
+

@@ -13,6 +13,13 @@
 #include "../tlcs900h.h"
 #include "../race-memory.h"
 #include "../graphics.h"
+#include "../race_prof.h"
+
+/* Set by a frontend that wants no sound: skips all audio synthesis. */
+int race_mute = 0;
+#ifdef RACE_PROFILE
+unsigned long long race_prof_gfx_us, race_prof_snd_us;
+#endif
 #include "../state.h"
 
 static retro_log_printf_t log_cb;
@@ -497,6 +504,11 @@ void retro_run(void)
    /* Get the number of samples in a frame */
    samplesPerFrame = RETRO_SAMPLE_RATE / 60;
 
+   if (race_mute)
+      return;
+
+   {
+   RACE_PROF_START();
    if (neopop_audio_accurate)
    {
       /* Band-limited path: transitions were emitted into the Blip buffer as
@@ -523,7 +535,9 @@ void retro_run(void)
          p += 2;
       }
 
+      RACE_PROF_ADD(race_prof_snd_us);
       audio_batch_cb(stereoBuffer, samplesPerFrame);
+   }
    }
 }
 

@@ -80,9 +80,11 @@ unsigned char (*z80PortReadB)(unsigned char port);
 
 unsigned char z80ngpMemReadB(unsigned short addr) {
     unsigned char temp;
-	if (addr < 0x4000) {
+	if (addr < 0x1000) {
 		return mainram[0x3000 + addr];
 	}
+	if (addr < 0x4000)
+		return 0x00;		// 0x1000-0x3FFF: no Z80 RAM here on real hardware
 	switch(addr) {
 	case 0x4000:	// sound chip read
 		break;
@@ -103,7 +105,7 @@ unsigned short z80ngpMemReadW(unsigned short addr)
 }
 
 void z80ngpMemWriteB(unsigned short addr, unsigned char data) {
-	if (addr < 0x4000) {
+	if (addr < 0x1000) {
 		mainram[0x3000 + addr] = data;	return;
 	}
 
@@ -125,7 +127,7 @@ void z80ngpMemWriteB(unsigned short addr, unsigned char data) {
 }
 
 void z80ngpMemWriteW(unsigned short addr, unsigned short data) {
-	if (addr < 0x4000) {
+	if (addr < 0x1000) {
 		mainram[0x3000 + addr] = data&0xFF;
 		mainram[0x3000 + addr+1] = data>>8;
 		return;
@@ -163,7 +165,7 @@ unsigned char z80ngpPortReadB(unsigned char port) {
 #if defined(DRZ80) || defined(CZ80)
 void DrZ80ngpMemWriteB(unsigned char data, unsigned short addr)
 {
-	if (addr < 0x4000) {
+	if (addr < 0x1000) {
 		mainram[0x3000 + addr] = data;	return;
 	}
 	switch (addr) {
@@ -184,7 +186,7 @@ void DrZ80ngpMemWriteB(unsigned char data, unsigned short addr)
 
 void DrZ80ngpMemWriteW(unsigned short data, unsigned short addr)
 {
-	if (addr < 0x4000) {
+	if (addr < 0x1000) {
 		mainram[0x3000 + addr] = data&0xFF;
 		mainram[0x3000 + addr+1] = data>>8;
 		return;

@@ -34,6 +34,19 @@
 #include <retro_inline.h>
 #include "tlcs900h.h"
 #include "race-memory.h"
+#include "race_prof.h"
+
+/* Idle-loop skipping.  A two-instruction loop "cp (mem),imm8 ; jr cc,<back to the cp>"
+ * cannot change CPU or memory state by itself: cp only sets flags, jr only moves PC.
+ * Everything that can end it (timers, interrupts, Z80, scanline counter, input) is
+ * updated by tlcs_execute once per scanline slice, outside the step loop.  So once
+ * such a loop is seen to repeat, the rest of the slice is skipped in one go.
+ * Set race_idle_skip = 0 to disable. */
+int race_idle_skip = 1;
+static int idle_cp_flag;          /* set by cpMI00 */
+static unsigned int idle_cp_pc;   /* start PC of the most recent cp (mem),imm8 */
+static int idle_hit;
+static int idle_jmp;            /* set by a taken JP cc,mem */
 #include "ngpBios.h"
 #include "types.h"
 
@@ -189,14 +202,30 @@ static INLINE void mem_writeB(unsigned int addr, unsigned char data)
     tlcsMemWriteB(addr, data);
 }
 
+/* Fast writes assume addr is inside main RAM (0x4000-0x17FFF).  Build with
+ * -DRACE_CHECK_WRITES to catch any caller that breaks that assumption. */
+#ifdef RACE_CHECK_WRITES
+#include <stdio.h>
+#include <stdlib.h>
+#define RACE_CHK(a,n) do { unsigned int _a = (a)&0xFFFFFF; \
+   if (_a < 0x4000 || _a+(n) > 0x18000) { \
+      fprintf(stderr, "RACE: bad fast write addr=%06X len=%d pc=%06X\n", \
+            _a, (int)(n), (unsigned)gen_regsPC); \
+      abort(); } } while(0)
+#else
+#define RACE_CHK(a,n) do {} while(0)
+#endif
+
 static INLINE void tlcsFastMemWriteB(unsigned int addr,unsigned char data)
 {
+    RACE_CHK(addr,1);
     //Flavor:  I think we're getting carried away with this addr&0xFFFFFF junk.  It's all over, now.  :(
 	mainram[((addr&0xFFFFFF)-0x00004000)] = data;
 }
 
 static INLINE void tlcsFastMemWriteW(unsigned int addr, unsigned short data)
 {
+    RACE_CHK(addr,2);
     //Flavor:  I think we're getting carried away with this addr&0xFFFFFF junk.  It's all over, now.  :(
     unsigned char*ram = mainram+((addr&0xFFFFFF)-0x00004000);
     if (((uintptr_t)ram)&0x1)
@@ -210,6 +239,7 @@ static INLINE void tlcsFastMemWriteW(unsigned int addr, unsigned short data)
 
 static INLINE void tlcsFastMemWriteL(unsigned int addr, unsigned int data)
 {
+    RACE_CHK(addr,4);
     //Flavor:  I think we're getting carried away with this addr&0xFFFFFF junk.  It's all over, now.  :(
     unsigned char*ram = mainram+((addr&0xFFFFFF)-0x00004000);
     if (((uintptr_t)ram)&0x3)
@@ -314,21 +344,18 @@ static INLINE void tlcsMemWriteL(unsigned int addr, unsigned int data)
    {
       tlcsFastMemWriteL(addr, data);
    }
-   // tlcsFastMemWriteB() writes to
-   // > If (addr + 3) is greater than mainram
-   //   size ((64+32+128)*1024) then buffer
-   //   will overflow and core will likely
-   //   segfault
-   // > This should in theory never happen,
-   //   but it occurs randomly in some games.
-   //   Until the root cause is identified,
-   //   just place a guard here...
-   else if (addr < 0x0003C000 - 3)
+   else
    {
-      tlcsMemWriteB(addr, (unsigned char)(data & 0xFF));
-      tlcsFastMemWriteB(addr+1, (unsigned char)((data>>8) & 0xFF));
-      tlcsFastMemWriteB(addr+2, (unsigned char)((data>>16) & 0xFF));
-      tlcsFastMemWriteB(addr+3, (unsigned char)((data>>24) & 0xFF));
+      /* Not in main RAM (CPU I/O regs, flash, unmapped).  All four bytes must
+       * go through the range-checking tlcsMemWriteB.  tlcsFastMemWriteB indexes
+       * mainram[addr-0x4000] unconditionally, so for addr < 0x4000 (I/O regs)
+       * or addr >= 0x18000 it scribbles over whatever sits next to mainram.
+       * (The old "addr < 0x3C000-3" guard did not cover the addr < 0x4000
+       * case, which is the common one.) */
+      tlcsMemWriteB(addr,   (unsigned char)(data & 0xFF));
+      tlcsMemWriteB(addr+1, (unsigned char)((data>>8) & 0xFF));
+      tlcsMemWriteB(addr+2, (unsigned char)((data>>16) & 0xFF));
+      tlcsMemWriteB(addr+3, (unsigned char)((data>>24) & 0xFF));
    }
 }
 
@@ -1946,11 +1973,13 @@ int cprIL(void)
 int cpRMB00(void)
 {
     MySubB(*cregsB[lastbyte&7],memB);
+    idle_cp_flag = 1;
     return 4;
 }
 int cpRMW10(void)
 {
     MySubW(*cregsW[lastbyte&7],memW);
+    idle_cp_flag = 1;
     return 4;
 }
 int cpRML20(void)
@@ -1961,11 +1990,13 @@ int cpRML20(void)
 int cpMRB00(void)
 {
     MySubB(memB,*cregsB[lastbyte&7]);
+    idle_cp_flag = 1;
     return 6;
 }
 int cpMRW10(void)
 {
     MySubW(memW,*cregsW[lastbyte&7]);
+    idle_cp_flag = 1;
     return 6;
 }
 int cpMRL20(void)
@@ -1976,11 +2007,13 @@ int cpMRL20(void)
 int cpMI00(void)
 {
     MySubB(memB,readbyte());
+    idle_cp_flag = 1;
     return 6;
 }
 int cpwMI10(void)
 {
     MySubW(memW,readword());
+    idle_cp_flag = 1;
     return 6;
 }
 
@@ -3248,6 +3281,7 @@ int bit4rW(void)
 int bit3M30(void)
 {
     BIT(mem_readB(mem), lastbyte&7);
+    idle_cp_flag = 1;
     return 8;
 }
 
@@ -4950,7 +4984,7 @@ int jpccM301(void) // JP cc,mem
 {
     if (cond1())
     {
-        gen_regsPC = mem;
+        gen_regsPC = mem; idle_jmp = 1;
         my_pc = get_address(gen_regsPC);
         return 8;
     }
@@ -4962,7 +4996,7 @@ int jpccM302(void) // JP cc,mem
 {
     if (cond2())
     {
-        gen_regsPC = mem;
+        gen_regsPC = mem; idle_jmp = 1;
         my_pc = get_address(gen_regsPC);
         return 8;
     }
@@ -4974,7 +5008,7 @@ int jpccM303(void) // JP cc,mem
 {
     if (cond3())
     {
-        gen_regsPC = mem;
+        gen_regsPC = mem; idle_jmp = 1;
         my_pc = get_address(gen_regsPC);
         return 8;
     }
@@ -4986,7 +5020,7 @@ int jpccM304(void) // JP cc,mem
 {
     if (cond4())
     {
-        gen_regsPC = mem;
+        gen_regsPC = mem; idle_jmp = 1;
         my_pc = get_address(gen_regsPC);
         return 8;
     }
@@ -4998,7 +5032,7 @@ int jpccM305(void) // JP cc,mem
 {
     if (cond5())
     {
-        gen_regsPC = mem;
+        gen_regsPC = mem; idle_jmp = 1;
         my_pc = get_address(gen_regsPC);
         return 8;
     }
@@ -5010,7 +5044,7 @@ int jpccM306(void) // JP cc,mem
 {
     if (gen_regsSR & ZF)//cond6())
     {
-        gen_regsPC = mem;
+        gen_regsPC = mem; idle_jmp = 1;
         my_pc = get_address(gen_regsPC);
         return 8;
     }
@@ -5022,7 +5056,7 @@ int jpccM307(void) // JP cc,mem
 {
     if (gen_regsSR & CF)//cond7())
     {
-        gen_regsPC = mem;
+        gen_regsPC = mem; idle_jmp = 1;
         my_pc = get_address(gen_regsPC);
         return 8;
     }
@@ -5032,7 +5066,7 @@ int jpccM307(void) // JP cc,mem
 
 int jpccM308(void) // JP cc,mem
 {
-        gen_regsPC = mem;
+        gen_regsPC = mem; idle_jmp = 1;
         my_pc = get_address(gen_regsPC);
         return 8;
     //else
@@ -5045,7 +5079,7 @@ int jpccM309(void) // JP cc,mem
         return 4;
     }
 
-    gen_regsPC = mem;
+    gen_regsPC = mem; idle_jmp = 1;
     my_pc = get_address(gen_regsPC);
     return 8;
 }
@@ -5057,7 +5091,7 @@ int jpccM30A(void) // JP cc,mem
         return 4;
     }
 
-    gen_regsPC = mem;
+    gen_regsPC = mem; idle_jmp = 1;
     my_pc = get_address(gen_regsPC);
     return 8;
 }
@@ -5069,7 +5103,7 @@ int jpccM30B(void) // JP cc,mem
         return 4;
     }
 
-    gen_regsPC = mem;
+    gen_regsPC = mem; idle_jmp = 1;
     my_pc = get_address(gen_regsPC);
     return 8;
 }
@@ -5081,7 +5115,7 @@ int jpccM30C(void) // JP cc,mem
         return 4;
     }
 
-    gen_regsPC = mem;
+    gen_regsPC = mem; idle_jmp = 1;
     my_pc = get_address(gen_regsPC);
     return 8;
 }
@@ -5093,7 +5127,7 @@ int jpccM30D(void) // JP cc,mem
         return 4;
     }
 
-    gen_regsPC = mem;
+    gen_regsPC = mem; idle_jmp = 1;
     my_pc = get_address(gen_regsPC);
     return 8;
 }
@@ -5105,7 +5139,7 @@ int jpccM30E(void) // JP cc,mem
         return 4;
     }
 
-    gen_regsPC = mem;
+    gen_regsPC = mem; idle_jmp = 1;
     my_pc = get_address(gen_regsPC);
     return 8;
 }
@@ -5117,7 +5151,7 @@ int jpccM30F(void) // JP cc,mem
         return 4;
     }
 
-    gen_regsPC = mem;
+    gen_regsPC = mem; idle_jmp = 1;
     my_pc = get_address(gen_regsPC);
     return 8;
 }
@@ -7583,9 +7617,14 @@ static void tlcsTI0(void)
 static int tlcs_step(void)
 {
     int clocks = DMAstate;
+    int prev_cp = idle_cp_flag;
+    unsigned int prev_cp_pc = idle_cp_pc;
+    unsigned int start_pc;
 
     DMAstate = 0;
     memoryCycles = 0;
+    idle_cp_flag = 0;
+    idle_jmp = 0;
 
     // check and handle a pending interrupt
     if (interruptPendingLevel > (unsigned char)((gen_regsSR & 0x7000)>>12))
@@ -7622,9 +7661,16 @@ static int tlcs_step(void)
     }
 
 
+    start_pc = gen_regsPC;
     opcode = readbyte();
 
     clocks+= instr_table[opcode]();
+
+    if (idle_cp_flag)
+        idle_cp_pc = start_pc;
+    else if (prev_cp && gen_regsPC == prev_cp_pc &&
+             ((opcode & 0xE0) == 0x60 /* JR cc / JRL cc */ || idle_jmp))
+        idle_hit = race_idle_skip;   /* taken jump straight back onto the test */
 
     clocks+= memoryCycles;
 
@@ -7649,17 +7695,20 @@ void tlcs_execute(int cycles, int skipRender)
 
     while(cycles > 0)
     {
-        /* AKTODO */
-        /* TODO/FIXME - perhaps this is too fast as a default? */
-        if (1)
+        /* call a bunch of steps: about one scanline's worth of CPU time */
         {
-            //call a bunch of steps
-            for (elapsed = tlcs_step();elapsed<(515>>(tlcsClockMulti-1)); elapsed += tlcs_step());
-        }
-        else
-        {
-            //call enough steps that would fit in the smallest timer increment
-            for (elapsed = tlcs_step();elapsed<56; elapsed += tlcs_step());
+            int thr = 515>>(tlcsClockMulti-1);
+            elapsed = tlcs_step();
+            while (elapsed < thr)
+            {
+                if (idle_hit)       /* polling loop: nothing can change until the slice ends */
+                {
+                    elapsed = thr;
+                    break;
+                }
+                elapsed += tlcs_step();
+            }
+            idle_hit = 0;
         }
         tlcsTimers(elapsed);
         elapsed*=tlcsClockMulti;
@@ -7670,7 +7719,11 @@ void tlcs_execute(int cycles, int skipRender)
         if (hCounter < 0)
         {
             /* time equivalent to 1 horizontal line has passed */
-            myGraphicsBlitLine(!skipRender);
+            {
+               RACE_PROF_START();
+               myGraphicsBlitLine(!skipRender);
+               RACE_PROF_ADD(race_prof_gfx_us);
+            }
 
             //NOTA     
             

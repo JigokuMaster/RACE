@@ -1,0 +1,95 @@
+#include "../inc/SDLLauncher.hrh"
+
+
+TARGET		race.exe
+TARGETTYPE      exe
+CAPABILITY 	ReadUserData WriteUserData 
+UID		0 KSDLAppLauncherUid
+epocstacksize	  0x14000
+epocheapsize 0x5000 0x1000000
+
+
+#define OPENC OPENC
+
+ALWAYS_BUILD_AS_ARM
+MACRO S60V3 USE_ESDL USE_DIRECTAUDIO
+MACRO RACE_STANDALONE CZ80 __LIBRETRO__ _MAX_PATH=256 NDEBUG
+OPTION GCCE -std=gnu99 -O2  -fomit-frame-pointer -fno-strict-aliasing 
+
+
+
+SYSTEMINCLUDE	\epoc32\include ../inc/
+#ifdef OPENC
+MACRO OPENC
+SYSTEMINCLUDE	\epoc32\include\stdapis
+#else
+SYSTEMINCLUDE	\epoc32\include\libc
+#endif
+
+SYSTEMINCLUDE	\epoc32\include\ESDL
+
+SYSTEMINCLUDE ../../
+SYSTEMINCLUDE ../../standalone/
+SYSTEMINCLUDE ../../deps/blip/
+
+
+
+SOURCEPATH	../src
+SOURCE	SDLAppLauncher.cpp
+SOURCE  RaceFs.cpp
+SOURCE 	SysAudioStream.cpp
+
+SOURCEPATH	../../
+#ifdef USE_DRZ80
+MACRO  DRZ80
+SOURCE DrZ80_support.c DrZ80.s
+#else
+SOURCE cz80.c
+SOURCE cz80_support.c
+#endif
+SOURCE flash.c
+SOURCE graphics.c
+SOURCE main.c
+SOURCE neopop_blip.c
+SOURCE neopopsound.c
+SOURCE ngpBios.c
+SOURCE race-memory.c
+SOURCE sound.c
+SOURCE state.c
+SOURCE tlcs900h.c
+SOURCE deps/blip/Blip_Buffer.c
+SOURCE standalone/race_direct.c
+SOURCE sdl12/race_sdl.c
+
+SOURCEPATH	..\data
+START RESOURCE	race.rss
+HEADER
+TARGETPATH	\resource\apps
+END
+
+
+SOURCEPATH	..\data
+START RESOURCE	race_reg.rss
+#ifdef winscw
+targetpath	\private\10003a3f\apps
+#else
+targetpath	\private\10003a3f\import\apps
+#endif
+END //resource
+
+
+
+LIBRARY	euser.lib fbscli.lib ws32.lib  gdi.lib
+LIBRARY	mediaclientaudiostream.lib
+LIBRARY avkon.lib efsrv.lib bafl.lib apparc.lib apgrfx.lib 
+LIBRARY eikcore.lib cone.lib bitgdi.lib scdv.lib hal.lib
+LIBRARY flogger.lib
+
+#ifdef OPENC
+LIBRARY   libc.lib
+LIBRARY	  libm.lib
+#else
+LIBRARY	  estlib.lib 
+#endif
+
+STATICLIBRARY 	ESDL.lib

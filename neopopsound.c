@@ -58,6 +58,8 @@ int fixsoundmahjong;
 
 static uint32_t VolTable[16];
 static uint32_t UpdateStep = 0;	/* Number of steps during one sample. */
+static uint32_t dac_step = 360448;      /* DAC (8 kHz) -> output samples per DAC sample, 16.16: 5.5 at 44100 Hz */
+static uint32_t dac_step_mj = 196608;   /* same for the Super Real Mahjong hack: 3.0 at 44100 Hz */
 
 /* Formulas for noise generator */
 /* bit0 = output */
@@ -177,28 +179,37 @@ static uint16_t sample_chip_noise(void)
  * regardless of the selected output rate: R = exp(-2*pi*fc/fs). A double
  * accumulator avoids the fixed-point truncation bias that would otherwise
  * reintroduce a DC offset. */
-static double dcblock_xprev = 0.0;
-static double dcblock_yprev = 0.0;
+static int dcblock_xprev = 0;
+static int dcblock_yprev = 0;      /* y[n-1], scaled by 256 to keep sub-LSB precision */
 static double dcblock_r = 0.99858; /* 44100 default; recomputed in sound_init */
 
 void sound_update(uint16_t* chip_buffer, int length_bytes)
 {
+   /* Fixed-point version of the DC blocker (the double version cost a VFP/softfp
+    * multiply-add chain per sample).  R is Q16, y is kept <<8, so the truncation
+    * bias that the old double accumulator avoided stays well below 1 LSB. */
+   int r_q16 = (int)(dcblock_r * 65536.0 + 0.5);
+   int xprev = dcblock_xprev;
+   int yprev = dcblock_yprev;
+
    length_bytes >>= 1; /* turn it into words */
    while (length_bytes)
    {
       /* Mix a mono track out of: (Tone + Noise) >> 1, then remove DC. */
-      double x = (double)((sample_chip_tone() + sample_chip_noise()) >> 1);
-      double y = x - dcblock_xprev + dcblock_r * dcblock_yprev;
-      int s;
-      dcblock_xprev = x;
-      dcblock_yprev = y;
-      s = (int)(y >= 0.0 ? y + 0.5 : y - 0.5);
+      int x = (sample_chip_tone() + sample_chip_noise()) >> 1;
+      int y = ((x - xprev) << 8) + (int)(((int64_t)r_q16 * yprev) >> 16);
+      int s = (y + 128) >> 8;
+      xprev = x;
+      yprev = y;
       if (s >  32767) s =  32767;
       if (s < -32768) s = -32768;
       *(chip_buffer++) = (uint16_t)(int16_t)s;
 
       length_bytes--;
    }
+
+   dcblock_xprev = xprev;
+   dcblock_yprev = yprev;
 }
 
 /* ============================================================================= */
@@ -281,8 +292,8 @@ void WriteSoundChip(SoundChip* chip, uint8_t data)
 
 void dac_writeL(unsigned char data)
 {
-   unsigned i;
-   static int conv=5;
+   unsigned i, conv;
+   static uint32_t dac_acc = 0;
 
    if (neopop_audio_accurate)
    {
@@ -292,19 +303,11 @@ void dac_writeL(unsigned char data)
       return;
    }
 
-   /* pretend that conv=5.5 (44100/8000) conversion factor */
-
-   if(conv==5)
-      conv=6;
-   else
-   {
-      conv=5;
-
-      /* Arregla el sonido del Super Real Mahjong */
-      if (fixsoundmahjong>500)
-         conv=3;
-   }    
-
+   /* conv = 5.5 (44100/8000) at 44100 Hz, scaled with the output rate; fractional part carried over */
+   /* (Super Real Mahjong sound fix: 3 instead, same scaling) */
+   dac_acc += (fixsoundmahjong > 500) ? dac_step_mj : dac_step;
+   conv = dac_acc >> 16;
+   dac_acc &= 0xFFFF;
 
    for(i=0;i<conv;i++)
    {
@@ -354,6 +357,37 @@ void dac_update(uint16_t* dac_buffer, int length_bytes)
 
 /*============================================================================= */
 
+/* Everything that depends on the output rate. Any rate works; 8000..48000 is what the frontends use. */
+static void sound_rate_params(int SampleRate)
+{
+	/* the base clock for the tone generators is the chip clock divided by 16; */
+	/* for the noise generator, it is clock / 256. */
+	/* Here we calculate the number of steps which happen during one sample */
+	/* at the given sample rate. No. of events = sample rate / (clock/16). */
+	/* STEP is a multiplier used to turn the fraction into a fixed point */
+	/* number. */
+	UpdateStep = (uint32_t)(((double)STEP * SampleRate * 16) / SOUNDCHIPCLOCK);
+
+	/* DC-blocker pole for a ~10 Hz corner at the chosen rate: R = exp(-2*pi*fc/fs).
+	 * Precomputed so this stays free of a libm dependency (the band-limited path was
+	 * deliberately kept libm-free). Falls back to the 44100 value for any other rate. */
+	switch (SampleRate)
+	{
+		case 8000:  dcblock_r = 0.9921767803; break;
+		case 11025: dcblock_r = 0.9943171744; break;
+		case 16000: dcblock_r = 0.9960807097; break;
+		case 22050: dcblock_r = 0.9971545389; break;
+		case 32000: dcblock_r = 0.9980384310; break;
+		case 48000: dcblock_r = 0.9986918594; break;
+		default:    dcblock_r = 0.99858; break; /* 44100: exact original constant (no audio change) */
+	}
+
+	/* The DAC plays 8 kHz samples; the old code repeats each one 5,6,5,6.. times (5.5), right for
+	 * 44100 Hz only. Scale that ratio with the rate: exactly the old pattern at 44100. */
+	dac_step    = (uint32_t)(((uint64_t)SampleRate * 360448u) / 44100u);
+	dac_step_mj = (uint32_t)(((uint64_t)SampleRate * 196608u) / 44100u);
+}
+
 /*Resets the sound chips, also used whenever sound options are changed */
 void sound_init(int SampleRate)
 {
@@ -366,18 +400,7 @@ void sound_init(int SampleRate)
 	/* at the given sample rate. No. of events = sample rate / (clock/16). */
 	/* STEP is a multiplier used to turn the fraction into a fixed point */
 	/* number. */
-	UpdateStep = (uint32_t)(((double)STEP * SampleRate * 16) / SOUNDCHIPCLOCK);
-
-	/* DC-blocker pole for a ~10 Hz corner at the chosen rate: R = exp(-2*pi*fc/fs).
-	 * Precomputed for the supported rates so this stays free of a libm dependency
-	 * (the band-limited path was deliberately kept libm-free). Falls back to the
-	 * 44100 value for any unexpected rate. */
-	if (SampleRate == 48000)
-		dcblock_r = 0.9986918594;
-	else if (SampleRate == 32000)
-		dcblock_r = 0.9980384310;
-	else
-		dcblock_r = 0.99858; /* 44100: exact original constant (no audio change) */
+	sound_rate_params(SampleRate);
 
 	/* Initialise Left Chip */
 	memset(&toneChip, 0, sizeof(SoundChip));
@@ -424,6 +447,39 @@ void sound_init(int SampleRate)
 	/* Initialise the band-limited (accurate) path as well; it is only used
 	 * when neopop_audio_accurate is set, but keeping it in sync here means a
 	 * mid-game quality switch starts from a clean state. */
+	neopop_blip_init(SampleRate);
+}
+
+/* ============================================================================= */
+
+/* Changes the output rate without losing the chip registers: the periods are recomputed from them.
+ * Also needed after a state load (the periods stored in a state belong to the rate it was saved at). */
+static void chip_refresh_periods(SoundChip* chip)
+{
+	int i, n;
+	for (i = 0; i < 3; i++)
+	{
+		chip->Period[i] = UpdateStep * chip->Register[i * 2];
+		if (chip->Period[i] == 0)
+			chip->Period[i] = UpdateStep;
+	}
+	n = chip->Register[6] & 3;
+	chip->Period[3] = (n == 3) ? 2 * chip->Period[2] : (UpdateStep << (5 + n));
+	for (i = 0; i < 4; i++)
+		chip->Count[i] = chip->Period[i];
+}
+
+void sound_set_rate(int SampleRate)
+{
+	int i;
+	sound_rate_params(SampleRate);
+	chip_refresh_periods(&toneChip);
+	chip_refresh_periods(&noiseChip);
+	for (i = 0; i < DAC_BUFFERSIZE; i++)
+		dacBufferL[i] = 0;
+	dacLBufferCount = 0;
+	dacLBufferRead  = 0;
+	dacLBufferWrite = 0;
 	neopop_blip_init(SampleRate);
 }
 

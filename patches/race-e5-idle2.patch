@@ -1,0 +1,209 @@
+--- a/tlcs900h.c	2026-12-17 22:13:52.732669830 +0000
++++ b/tlcs900h.c	2026-12-18 01:43:55.261554523 +0000
+@@ -46,6 +46,7 @@
+ static int idle_cp_flag;          /* set by cpMI00 */
+ static unsigned int idle_cp_pc;   /* start PC of the most recent cp (mem),imm8 */
+ static int idle_hit;
++static int idle_jmp;            /* set by a taken JP cc,mem */
+ #include "ngpBios.h"
+ #include "types.h"
+ 
+@@ -1972,11 +1973,13 @@
+ int cpRMB00(void)
+ {
+     MySubB(*cregsB[lastbyte&7],memB);
++    idle_cp_flag = 1;
+     return 4;
+ }
+ int cpRMW10(void)
+ {
+     MySubW(*cregsW[lastbyte&7],memW);
++    idle_cp_flag = 1;
+     return 4;
+ }
+ int cpRML20(void)
+@@ -1987,11 +1990,13 @@
+ int cpMRB00(void)
+ {
+     MySubB(memB,*cregsB[lastbyte&7]);
++    idle_cp_flag = 1;
+     return 6;
+ }
+ int cpMRW10(void)
+ {
+     MySubW(memW,*cregsW[lastbyte&7]);
++    idle_cp_flag = 1;
+     return 6;
+ }
+ int cpMRL20(void)
+@@ -2008,6 +2013,7 @@
+ int cpwMI10(void)
+ {
+     MySubW(memW,readword());
++    idle_cp_flag = 1;
+     return 6;
+ }
+ 
+@@ -3275,6 +3281,7 @@
+ int bit3M30(void)
+ {
+     BIT(mem_readB(mem), lastbyte&7);
++    idle_cp_flag = 1;
+     return 8;
+ }
+ 
+@@ -4977,7 +4984,7 @@
+ {
+     if (cond1())
+     {
+-        gen_regsPC = mem;
++        gen_regsPC = mem; idle_jmp = 1;
+         my_pc = get_address(gen_regsPC);
+         return 8;
+     }
+@@ -4989,7 +4996,7 @@
+ {
+     if (cond2())
+     {
+-        gen_regsPC = mem;
++        gen_regsPC = mem; idle_jmp = 1;
+         my_pc = get_address(gen_regsPC);
+         return 8;
+     }
+@@ -5001,7 +5008,7 @@
+ {
+     if (cond3())
+     {
+-        gen_regsPC = mem;
++        gen_regsPC = mem; idle_jmp = 1;
+         my_pc = get_address(gen_regsPC);
+         return 8;
+     }
+@@ -5013,7 +5020,7 @@
+ {
+     if (cond4())
+     {
+-        gen_regsPC = mem;
++        gen_regsPC = mem; idle_jmp = 1;
+         my_pc = get_address(gen_regsPC);
+         return 8;
+     }
+@@ -5025,7 +5032,7 @@
+ {
+     if (cond5())
+     {
+-        gen_regsPC = mem;
++        gen_regsPC = mem; idle_jmp = 1;
+         my_pc = get_address(gen_regsPC);
+         return 8;
+     }
+@@ -5037,7 +5044,7 @@
+ {
+     if (gen_regsSR & ZF)//cond6())
+     {
+-        gen_regsPC = mem;
++        gen_regsPC = mem; idle_jmp = 1;
+         my_pc = get_address(gen_regsPC);
+         return 8;
+     }
+@@ -5049,7 +5056,7 @@
+ {
+     if (gen_regsSR & CF)//cond7())
+     {
+-        gen_regsPC = mem;
++        gen_regsPC = mem; idle_jmp = 1;
+         my_pc = get_address(gen_regsPC);
+         return 8;
+     }
+@@ -5059,7 +5066,7 @@
+ 
+ int jpccM308(void) // JP cc,mem
+ {
+-        gen_regsPC = mem;
++        gen_regsPC = mem; idle_jmp = 1;
+         my_pc = get_address(gen_regsPC);
+         return 8;
+     //else
+@@ -5072,7 +5079,7 @@
+         return 4;
+     }
+ 
+-    gen_regsPC = mem;
++    gen_regsPC = mem; idle_jmp = 1;
+     my_pc = get_address(gen_regsPC);
+     return 8;
+ }
+@@ -5084,7 +5091,7 @@
+         return 4;
+     }
+ 
+-    gen_regsPC = mem;
++    gen_regsPC = mem; idle_jmp = 1;
+     my_pc = get_address(gen_regsPC);
+     return 8;
+ }
+@@ -5096,7 +5103,7 @@
+         return 4;
+     }
+ 
+-    gen_regsPC = mem;
++    gen_regsPC = mem; idle_jmp = 1;
+     my_pc = get_address(gen_regsPC);
+     return 8;
+ }
+@@ -5108,7 +5115,7 @@
+         return 4;
+     }
+ 
+-    gen_regsPC = mem;
++    gen_regsPC = mem; idle_jmp = 1;
+     my_pc = get_address(gen_regsPC);
+     return 8;
+ }
+@@ -5120,7 +5127,7 @@
+         return 4;
+     }
+ 
+-    gen_regsPC = mem;
++    gen_regsPC = mem; idle_jmp = 1;
+     my_pc = get_address(gen_regsPC);
+     return 8;
+ }
+@@ -5132,7 +5139,7 @@
+         return 4;
+     }
+ 
+-    gen_regsPC = mem;
++    gen_regsPC = mem; idle_jmp = 1;
+     my_pc = get_address(gen_regsPC);
+     return 8;
+ }
+@@ -5144,7 +5151,7 @@
+         return 4;
+     }
+ 
+-    gen_regsPC = mem;
++    gen_regsPC = mem; idle_jmp = 1;
+     my_pc = get_address(gen_regsPC);
+     return 8;
+ }
+@@ -7617,6 +7624,7 @@
+     DMAstate = 0;
+     memoryCycles = 0;
+     idle_cp_flag = 0;
++    idle_jmp = 0;
+ 
+     // check and handle a pending interrupt
+     if (interruptPendingLevel > (unsigned char)((gen_regsSR & 0x7000)>>12))
+@@ -7660,8 +7668,9 @@
+ 
+     if (idle_cp_flag)
+         idle_cp_pc = start_pc;
+-    else if (prev_cp && (opcode & 0xF0) == 0x60 && gen_regsPC == prev_cp_pc)
+-        idle_hit = race_idle_skip;   /* taken JR straight back onto the cp */
++    else if (prev_cp && gen_regsPC == prev_cp_pc &&
++             ((opcode & 0xE0) == 0x60 /* JR cc / JRL cc */ || idle_jmp))
++        idle_hit = race_idle_skip;   /* taken jump straight back onto the test */
+ 
+     clocks+= memoryCycles;
+ 

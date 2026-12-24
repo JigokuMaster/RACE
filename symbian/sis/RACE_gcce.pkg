@@ -1,0 +1,32 @@
+;
+; SDL installation file
+;
+
+; No languages - English by default
+;
+
+;Languages
+&EN
+;Header
+
+#{"RACE"},(0xE0006179),1,0,0,TYPE=SISAPP
+
+;Localised Vendor name
+%{"github.com/JigokuMaster"} : "github.com/JigokuMaster"
+
+;Supports Series 60 v 3.0
+[0x101F7961], 0, 0, 0, {"Series60ProductID"}
+;Supports S60 5th Edition
+[0x1028315F], 0, 0, 0, {"Series60ProductID"}
+;Supports Symbian^3
+[0x20022E6D], 0, 0, 0, {"Series60ProductID"}
+
+"..\..\license.txt" - "", FILETEXT, TEXTEXIT
+
+; files
+"$(EPOCROOT)\epoc32\release\gcce\urel\race.exe"-"!:\sys\bin\race.exe"
+"$(EPOCROOT)\epoc32\data\z\resource\apps\race.rsc"-"!:\resource\apps\race.rsc"
+"$(EPOCROOT)\epoc32\data\z\private\10003a3f\import\apps\race_reg.rsc"-"!:\private\10003a3f\import\apps\race_reg.rsc"
+"$(EPOCROOT)\epoc32\data\z\resource\apps\race_aif.mif"-"!:\resource\apps\race_aif.mif"
+
+

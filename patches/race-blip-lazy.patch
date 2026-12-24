@@ -1,0 +1,31 @@
+--- a/neopop_blip.c	2026-12-19 19:51:04.530278388 +0000
++++ b/neopop_blip.c	2026-12-19 19:51:04.557224013 +0000
+@@ -71,8 +71,13 @@
+    int i;
+    blip_rate = sample_rate;
+ 
+-   Blip_Buffer_init(&bbuf);
+-   Blip_Buffer_set_sample_rate(&bbuf, sample_rate, 1000 / 10);
++   /* Init only once (this runs on every ROM load/reset and used to leak the buffer each time), and bail out if
++    * the allocation fails: with sample_rate still 0 the bass_freq() call below divides by zero. */
++   blip_ready = 0;
++   if (!bbuf.buffer)
++      Blip_Buffer_init(&bbuf);
++   if (Blip_Buffer_set_sample_rate(&bbuf, sample_rate, 1000 / 10))
++      return;
+    Blip_Buffer_set_clock_rate(&bbuf, NGPC_CPU_CLOCK);
+    Blip_Buffer_bass_freq(&bbuf, 20);
+ 
+--- a/neopopsound.c	2026-12-19 19:51:04.529898367 +0000
++++ b/neopopsound.c	2026-12-19 19:51:04.557398037 +0000
+@@ -433,7 +433,9 @@
+ 	/* Initialise the band-limited (accurate) path as well; it is only used
+ 	 * when neopop_audio_accurate is set, but keeping it in sync here means a
+ 	 * mid-game quality switch starts from a clean state. */
+-	neopop_blip_init(SampleRate);
++#ifndef RACE_STANDALONE
++	neopop_blip_init(SampleRate);	/* the standalone frontend never selects the accurate path: don't allocate for it */
++#endif
+ }
+ 
+ /* ============================================================================= */

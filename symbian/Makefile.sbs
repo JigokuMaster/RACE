@@ -1,0 +1,76 @@
+# Symbian S60v3 build of RACE with the Symbian tool chain (bldmake / abld / makesis).
+# Run from the project root (the directory with group/ and sis/).
+#
+#   make            build everything (same as `make build`)
+#   make build      bldmake (only when bld.inf / *.mmp changed) + abld build
+#   make rebuild    clean + build
+#   make clean      abld reallyclean
+#   make sis        makesis -> sis/RACE_gcce.sis
+#   make sisx       sign it -> sis/RACE_gcce.sisx   (CERT=... KEY=... to override the defaults)
+#   make deploy     send the sis/sisx to the phone with renv
+#   make run        send the freshly built exe to C:\sys\bin and start it
+#   make help
+#
+# Needs EPOCROOT in the environment (or on the command line).
+
+APP_NAME ?= RACE
+PLATFORM ?= gcce
+VARIANT  ?= urel
+GROUP    ?= group
+SISDIR   ?= sis
+CERT     ?= mycert.cer
+KEY      ?= mykey.key
+DEVDIR   ?= D:\\
+
+ifndef EPOCROOT
+$(error EPOCROOT is not set, e.g. export EPOCROOT=/path/to/sdk/)
+endif
+
+SIS     := $(APP_NAME)_$(PLATFORM).sis
+SISX    := $(SIS)x
+EXE     := $(APP_NAME).exe
+EXE_FP  := $(EPOCROOT)/epoc32/release/$(PLATFORM)/$(VARIANT)/$(EXE)
+
+# bldmake generates the abld script; this stamp records that it ran for the current bld.inf / mmp files, so
+# `make build` re-runs it only when needed. It is a real file, so it can never be confused with a directory.
+BLDSTAMP := $(GROUP)/.bldmake.stamp
+
+.DEFAULT_GOAL := build
+.PHONY: all build prebuild rebuild clean sis sisx mksis mksisx deploy run help
+
+all: build
+
+$(BLDSTAMP): $(GROUP)/bld.inf $(wildcard $(GROUP)/*.mmp)
+	cd $(GROUP) && bldmake bldfiles $(PLATFORM) $(VARIANT)
+	touch $@
+
+# `prebuild` is kept as an explicit way to force the bldmake step
+prebuild:
+	rm -f $(BLDSTAMP)
+	$(MAKE) -f $(firstword $(MAKEFILE_LIST)) $(BLDSTAMP)
+
+build: $(BLDSTAMP)
+	cd $(GROUP) && abld build -v $(PLATFORM) $(VARIANT)
+
+rebuild: clean build
+
+clean:
+	-cd $(GROUP) && abld reallyclean $(PLATFORM) $(VARIANT)
+	rm -f $(BLDSTAMP)
+
+sis mksis: build
+	cd $(SISDIR) && PLATFORM=$(PLATFORM) TARGET=$(VARIANT) makesis -v -d$(EPOCROOT) $(APP_NAME)_$(PLATFORM).pkg
+
+sisx mksisx: sis
+	cd $(SISDIR) && signsis $(SIS) $(SISX) $(CERT) $(KEY)
+
+deploy: sisx
+	renv send "$(SISDIR)/$(SIS)"  "$(DEVDIR)$(SIS)"
+	renv send "$(SISDIR)/$(SISX)" "$(DEVDIR)$(SISX)"
+
+run: build
+	renv send "$(EXE_FP)" "C:\\sys\\bin\\$(EXE)"
+	renv start -w $(EXE)
+
+help:
+	@sed -n '2,13p' $(firstword $(MAKEFILE_LIST))

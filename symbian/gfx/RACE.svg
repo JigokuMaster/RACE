@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg version="1.1" baseProfile="tiny" xmlns="http://www.w3.org/2000/svg" width="46" height="46" viewBox="0 0 46 46">
+  <!-- body -->
+  <rect x="1" y="7" width="44" height="32" rx="6" ry="6" fill="#181c34"/>
+  <rect x="2" y="8" width="42" height="30" rx="5" ry="5" fill="#343c68"/>
+  <!-- screen bezel and LCD -->
+  <rect x="8" y="10" width="30" height="19" rx="3" ry="3" fill="#121422"/>
+  <rect x="10" y="12" width="26" height="15" rx="1.5" ry="1.5" fill="#78c896"/>
+  <!-- bricks -->
+  <g fill="#1a3c32">
+    <rect x="11" y="13" width="4" height="2"/><rect x="16" y="13" width="4" height="2"/>
+    <rect x="21" y="13" width="4" height="2"/><rect x="26" y="13" width="4" height="2"/>
+    <rect x="31" y="13" width="4" height="2"/>
+    <rect x="13" y="16" width="4" height="2" fill="#285a46"/><rect x="18" y="16" width="4" height="2" fill="#285a46"/>
+    <rect x="23" y="16" width="4" height="2" fill="#285a46"/><rect x="28" y="16" width="4" height="2" fill="#285a46"/>
+    <rect x="21" y="22" width="2" height="2"/>
+    <rect x="17" y="25" width="10" height="1"/>
+  </g>
+  <!-- d-pad -->
+  <g fill="#c8cde1">
+    <rect x="4.5" y="30.5" width="3" height="5"/>
+    <rect x="3" y="32" width="6" height="2"/>
+  </g>
+  <!-- buttons -->
+  <circle cx="37" cy="35" r="2" fill="#e64678"/>
+  <circle cx="41" cy="32" r="2" fill="#50bee6"/>
+  <!-- speaker -->
+  <g fill="#969ebe">
+    <circle cx="16.6" cy="33.1" r="0.6"/><circle cx="20.6" cy="33.1" r="0.6"/><circle cx="24.6" cy="33.1" r="0.6"/>
+  </g>
+</svg>

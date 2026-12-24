@@ -3,3 +3,11 @@
 *.so
 libs/
 obj/
+*.sis
+*.sisx
+*.cert
+*.key
+*.zip
+.bldmake.stamp
+patches/*.zip
+symbian/build

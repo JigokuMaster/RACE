@@ -56,6 +56,7 @@ void system_VBL(void);
 #define Write_SoundChipNoise(VALUE)		(WriteSoundChip(&noiseChip, VALUE))
 
 void sound_init(int SampleRate);
+void sound_set_rate(int SampleRate);   /* change the output rate, keeps the chip registers */
 
 void dac_update(uint16_t* dac_buffer, int length_bytes);
 void sound_update(uint16_t* chip_buffer, int length_bytes);

@@ -1,0 +1,138 @@
+diff -urN a/libretro/libretro.c b/libretro/libretro.c
+--- a/libretro/libretro.c	2026-12-17 19:36:46.679805064 +0000
++++ b/libretro/libretro.c	2026-12-17 19:36:46.712271067 +0000
+@@ -13,6 +13,13 @@
+ #include "../tlcs900h.h"
+ #include "../race-memory.h"
+ #include "../graphics.h"
++#include "../race_prof.h"
++
++/* Set by a frontend that wants no sound: skips all audio synthesis. */
++int race_mute = 0;
++#ifdef RACE_PROFILE
++unsigned long long race_prof_gfx_us, race_prof_snd_us;
++#endif
+ #include "../state.h"
+ 
+ static retro_log_printf_t log_cb;
+@@ -497,6 +504,11 @@
+    /* Get the number of samples in a frame */
+    samplesPerFrame = RETRO_SAMPLE_RATE / 60;
+ 
++   if (race_mute)
++      return;
++
++   {
++   RACE_PROF_START();
+    if (neopop_audio_accurate)
+    {
+       /* Band-limited path: transitions were emitted into the Blip buffer as
+@@ -523,8 +535,10 @@
+          p += 2;
+       }
+ 
++      RACE_PROF_ADD(race_prof_snd_us);
+       audio_batch_cb(stereoBuffer, samplesPerFrame);
+    }
++   }
+ }
+ 
+ size_t retro_serialize_size(void)
+diff -urN a/neopopsound.c b/neopopsound.c
+--- a/neopopsound.c	2026-12-17 19:36:46.678615676 +0000
++++ b/neopopsound.c	2026-12-17 19:36:46.712586422 +0000
+@@ -177,28 +177,37 @@
+  * regardless of the selected output rate: R = exp(-2*pi*fc/fs). A double
+  * accumulator avoids the fixed-point truncation bias that would otherwise
+  * reintroduce a DC offset. */
+-static double dcblock_xprev = 0.0;
+-static double dcblock_yprev = 0.0;
++static int dcblock_xprev = 0;
++static int dcblock_yprev = 0;      /* y[n-1], scaled by 256 to keep sub-LSB precision */
+ static double dcblock_r = 0.99858; /* 44100 default; recomputed in sound_init */
+ 
+ void sound_update(uint16_t* chip_buffer, int length_bytes)
+ {
++   /* Fixed-point version of the DC blocker (the double version cost a VFP/softfp
++    * multiply-add chain per sample).  R is Q16, y is kept <<8, so the truncation
++    * bias that the old double accumulator avoided stays well below 1 LSB. */
++   int r_q16 = (int)(dcblock_r * 65536.0 + 0.5);
++   int xprev = dcblock_xprev;
++   int yprev = dcblock_yprev;
++
+    length_bytes >>= 1; /* turn it into words */
+    while (length_bytes)
+    {
+       /* Mix a mono track out of: (Tone + Noise) >> 1, then remove DC. */
+-      double x = (double)((sample_chip_tone() + sample_chip_noise()) >> 1);
+-      double y = x - dcblock_xprev + dcblock_r * dcblock_yprev;
+-      int s;
+-      dcblock_xprev = x;
+-      dcblock_yprev = y;
+-      s = (int)(y >= 0.0 ? y + 0.5 : y - 0.5);
++      int x = (sample_chip_tone() + sample_chip_noise()) >> 1;
++      int y = ((x - xprev) << 8) + (int)(((int64_t)r_q16 * yprev) >> 16);
++      int s = (y + 128) >> 8;
++      xprev = x;
++      yprev = y;
+       if (s >  32767) s =  32767;
+       if (s < -32768) s = -32768;
+       *(chip_buffer++) = (uint16_t)(int16_t)s;
+ 
+       length_bytes--;
+    }
++
++   dcblock_xprev = xprev;
++   dcblock_yprev = yprev;
+ }
+ 
+ /* ============================================================================= */
+diff -urN a/race_prof.h b/race_prof.h
+--- a/race_prof.h	1970-01-01 00:00:00.000000000 +0000
++++ b/race_prof.h	2026-12-17 19:36:46.710099493 +0000
+@@ -0,0 +1,21 @@
++#ifndef RACE_PROF_H__
++#define RACE_PROF_H__
++/* Optional per-frame profiling counters, enabled with -DRACE_PROFILE.
++ * gfx = time inside myGraphicsBlitLine (includes the frontend's video callback),
++ * snd = time spent synthesizing the frame's audio. */
++#ifdef RACE_PROFILE
++#include <sys/time.h>
++extern unsigned long long race_prof_gfx_us, race_prof_snd_us;
++static inline unsigned long long race_now_us(void)
++{
++   struct timeval tv;
++   gettimeofday(&tv, 0);
++   return (unsigned long long)tv.tv_sec * 1000000ULL + tv.tv_usec;
++}
++#define RACE_PROF_START()   unsigned long long race_t0_ = race_now_us()
++#define RACE_PROF_ADD(acc)  ((acc) += race_now_us() - race_t0_)
++#else
++#define RACE_PROF_START()   do {} while (0)
++#define RACE_PROF_ADD(acc)  do {} while (0)
++#endif
++#endif
+diff -urN a/tlcs900h.c b/tlcs900h.c
+--- a/tlcs900h.c	2026-12-17 19:36:46.678419166 +0000
++++ b/tlcs900h.c	2026-12-17 19:36:46.711757595 +0000
+@@ -34,6 +34,7 @@
+ #include <retro_inline.h>
+ #include "tlcs900h.h"
+ #include "race-memory.h"
++#include "race_prof.h"
+ #include "ngpBios.h"
+ #include "types.h"
+ 
+@@ -7684,7 +7685,11 @@
+         if (hCounter < 0)
+         {
+             /* time equivalent to 1 horizontal line has passed */
+-            myGraphicsBlitLine(!skipRender);
++            {
++               RACE_PROF_START();
++               myGraphicsBlitLine(!skipRender);
++               RACE_PROF_ADD(race_prof_gfx_us);
++            }
+ 
+             //NOTA     
+             
