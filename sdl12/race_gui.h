@@ -356,9 +356,44 @@ static int state_exists(int slot)
    return f != NULL;
 }
 
+/* A state file is a 76 byte header followed by the core's state blob:
+ *   "RSTA", header version, core type (1 = C Z80, 2 = DrZ80), 2 spare, blob size (u32 LE),
+ *   the first 64 bytes of the cartridge (its header: tells the game apart).
+ * Checking it costs nothing (76 bytes). Files from older versions have no header and are accepted when they are
+ * exactly one blob long (same as before). */
+#define SH_SIZE 76
+#ifdef DRZ80
+#define SH_CORE 2
+#else
+#define SH_CORE 1
+#endif
+extern unsigned char mainrom[];           /* core: the cartridge image */
+
+static void sh_make(unsigned char *h, size_t blob)
+{
+   memset(h, 0, SH_SIZE);
+   memcpy(h, "RSTA", 4);
+   h[4] = 1; h[5] = SH_CORE;
+   h[8] = (unsigned char)blob; h[9] = (unsigned char)(blob >> 8);
+   h[10] = (unsigned char)(blob >> 16); h[11] = (unsigned char)(blob >> 24);
+   memcpy(h + 12, mainrom, 64);
+}
+
+/* 1 ok, -2 another game, -3 another build / format */
+static int sh_check(const unsigned char *h, size_t blob)
+{
+   size_t n = (size_t)h[8] | ((size_t)h[9] << 8) | ((size_t)h[10] << 16) | ((size_t)h[11] << 24);
+   if (h[4] != 1 || h[5] != SH_CORE || n != blob)
+      return -3;
+   if (memcmp(h + 12, mainrom, 64))
+      return -2;
+   return 1;
+}
+
 static int state_save(int slot)
 {
    char p[1200];
+   unsigned char hd[SH_SIZE];
    size_t sz = cs_size();
    void *buf = malloc(sz);
    FILE *f;
@@ -369,26 +404,43 @@ static int state_save(int slot)
       state_mkdir();
       state_path(p, sizeof(p), slot);
       f = fopen(p, "wb");
-      if (f) { ok = fwrite(buf, 1, sz, f) == sz; fclose(f); }
+      sh_make(hd, sz);
+      if (f) { ok = fwrite(hd, 1, SH_SIZE, f) == SH_SIZE && fwrite(buf, 1, sz, f) == sz; fclose(f); }
       if (ok) { state_thumb(p); thumb_slot = -2; }
    }
    free(buf);
    return ok;
 }
 
-static int state_load(int slot)      /* 1 ok, 0 failed, -1 no such file */
+static int state_load(int slot)      /* 1 ok, 0 failed, -1 no such file, -2 other game, -3 other build */
 {
    char p[1200];
+   unsigned char hd[SH_SIZE];
    size_t sz = cs_size();
    void *buf = malloc(sz);
    FILE *f;
+   long fsz;
    int ok = 0;
    if (!buf) return 0;
    state_path(p, sizeof(p), slot);
    f = fopen(p, "rb");
    if (!f) { free(buf); return -1; }
-   if (fread(buf, 1, sz, f) == sz)
-      ok = cs_restore(buf, sz) ? 1 : 0;
+   fseek(f, 0, SEEK_END);
+   fsz = ftell(f);
+   fseek(f, 0, SEEK_SET);
+   if ((size_t)fsz == sz + SH_SIZE)                       /* with header */
+   {
+      if (fread(hd, 1, SH_SIZE, f) == SH_SIZE && !memcmp(hd, "RSTA", 4))
+      {
+         ok = sh_check(hd, sz);
+         if (ok == 1)
+            ok = (fread(buf, 1, sz, f) == sz && cs_restore(buf, sz)) ? 1 : 0;
+      }
+   }
+   else if ((size_t)fsz == sz)                            /* older file: raw blob */
+      ok = (fread(buf, 1, sz, f) == sz && cs_restore(buf, sz)) ? 1 : 0;
+   else                                                   /* other size: other core build (e.g. C Z80 vs DrZ80) */
+      ok = -3;
    fclose(f);
    free(buf);
    return ok;
@@ -1317,7 +1369,9 @@ static void gui_main(void)
                if (!rom_loaded) { snprintf(gui_status, sizeof(gui_status), "no game loaded"); break; }
                r = state_load(state_slot);
                if (r > 0) done = 1;
-               else snprintf(gui_status, sizeof(gui_status), r < 0 ? "slot %d is empty" : "state load failed", state_slot);
+               else snprintf(gui_status, sizeof(gui_status),
+                         r == -1 ? "slot %d is empty" : r == -2 ? "slot %d: other game" :
+                         r == -3 ? "slot %d: other build" : "slot %d: load failed", state_slot);
                break;
             }
             case MM_RESET:

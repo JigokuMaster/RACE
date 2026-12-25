@@ -186,7 +186,10 @@ Makefile.e5              Linux build (build/ + ./race)
 
 ## Known limits 
 
-* States store the whole core state; they are not portable between core versions.
+* States store the whole core state. Each state file starts with a 76 byte header (core type, size, the cartridge header),
+  so loading a state of another game or of another build (C Z80 vs DrZ80, a changed core) is refused with a message
+  ("other game" / "other build") instead of crashing. States are still not portable between core versions that change
+  the state layout. Files from older versions have no header and load as before when their size matches.
 * Zip support: stored/deflate entries, no zip64, no password, CRC not checked, ROM <= 8 MB (standalone build only).
 * A key still held when the menu closes is ignored by the game until it is released.
 
